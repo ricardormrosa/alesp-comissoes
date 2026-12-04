@@ -32,6 +32,7 @@ def criar_estado_inicial():
 
         comissoes.append({
             "id": com["id"],
+            "sigla": com["sigla"],
             "nome": com["nome"],
             "vagas": com["vagas"],
             "slots_efetivos": slots_ef,
@@ -40,7 +41,7 @@ def criar_estado_inicial():
 
     return {
         "comissoes": comissoes,
-        "indicacoes": [],  # Lista de pedidos das lideranças
+        "indicacoes": [],
     }
 
 
@@ -48,11 +49,21 @@ def carregar_estado():
     if os.path.exists(ARQUIVO_ESTADO):
         with open(ARQUIVO_ESTADO, "r", encoding="utf-8") as f:
             dados = json.load(f)
-            # Compatibilidade caso exista um arquivo JSON antigo (apenas lista de comissões)
             if isinstance(dados, list):
-                return {"comissoes": dados, "indicacoes": []}
+                # Migração caso o JSON antigo não tenha a sigla salva
+                novo_comissoes = []
+                for idx, c in enumerate(dados):
+                    sigla_original = COMISSOES_PERMANENTES[idx]["sigla"] if idx < len(COMISSOES_PERMANENTES) else c["id"]
+                    c["sigla"] = sigla_original
+                    novo_comissoes.append(c)
+                return {"comissoes": novo_comissoes, "indicacoes": []}
             if "indicacoes" not in dados:
                 dados["indicacoes"] = []
+            # Garante que toda comissão carregada possui a sigla
+            for c in dados["comissoes"]:
+                if "sigla" not in c:
+                    match_comp = MAPA_COMISSOES.get(c["id"])
+                    c["sigla"] = match_comp["sigla"] if match_comp else c["id"]
             return dados
     return criar_estado_inicial()
 
@@ -121,7 +132,7 @@ with aba1:
     st.dataframe(tabela_calc, use_container_width=True, hide_index=True)
 
 # ---------------------------------------------------------
-# ABA 2 (NOVA): INDICAÇÃO DAS LIDERANÇAS
+# ABA 2: INDICAÇÃO DAS LIDERANÇAS
 # ---------------------------------------------------------
 with aba_lid:
     st.subheader("Solicitações e Indicações das Lideranças Partidárias")
@@ -141,7 +152,7 @@ with aba_lid:
             com_ped_id = st.selectbox(
                 "2. Comissão Solicitada:",
                 opcoes_com,
-                format_func=lambda cid: f"{cid} - {MAPA_COMISSOES[cid]['nome']}",
+                format_func=lambda cid: f"{MAPA_COMISSOES[cid]['sigla']} - {MAPA_COMISSOES[cid]['nome']}",
                 key="lid_comissao",
             )
         with c_t:
@@ -191,7 +202,7 @@ with aba_lid:
             filtro_lid_c = st.selectbox(
                 "Filtrar por Comissão:",
                 ["Todas"] + [c["id"] for c in COMISSOES_PERMANENTES],
-                format_func=lambda x: "Todas" if x == "Todas" else f"{x} - {MAPA_COMISSOES[x]['nome']}",
+                format_func=lambda x: "Todas" if x == "Todas" else f"{MAPA_COMISSOES[x]['sigla']} - {MAPA_COMISSOES[x]['nome']}",
                 key="f_lid_c",
             )
 
@@ -202,11 +213,11 @@ with aba_lid:
                 continue
 
             dep_info = MAPA_DEPUTADOS.get(item["deputado_id"], {"nome": "Desconhecido", "partido": "?"})
-            com_info = MAPA_COMISSOES.get(item["comissao_id"], {"nome": ""})
+            com_info = MAPA_COMISSOES.get(item["comissao_id"], {"sigla": "", "nome": ""})
 
             r1, r2, r3, r4, r5 = st.columns([1.2, 2, 1.5, 1.2, 0.5])
             r1.write(f"**{item['bancada']}**")
-            r2.write(f"{item['comissao_id']} - {com_info['nome']}")
+            r2.write(f"**{com_info['sigla']}** - {com_info['nome']}")
             r3.write(f"👤 {dep_info['nome']} ({dep_info['partido']})")
             obs_txt = f" — _{item['obs']}_" if item.get("obs") else ""
             r4.write(f"Vaga: **{item['tipo']}**{obs_txt}")
@@ -216,17 +227,16 @@ with aba_lid:
                 st.rerun()
 
 # ---------------------------------------------------------
-# ABA 3: PREENCHIMENTO POR COMISSÃO (COM 4ª COLUNA DE SUGESTÃO)
+# ABA 3: PREENCHIMENTO POR COMISSÃO
 # ---------------------------------------------------------
 with aba2:
-    nomes_comissoes = [f"{c['id']} - {c['nome']} ({c['vagas']} vagas)" for c in comissoes_estado]
+    nomes_comissoes = [f"{c['sigla']} - {c['nome']} ({c['vagas']} vagas)" for c in comissoes_estado]
     idx_com = st.selectbox("Selecione a Comissão para editar:", range(len(nomes_comissoes)), format_func=lambda i: nomes_comissoes[i])
 
     com_atual = comissoes_estado[idx_com]
     calc_com = calcular_proporcionalidade_art26(com_atual["vagas"])
     todas_bancadas = [""] + list(calcular_tamanho_bancadas().keys())
 
-    # Busca todas as indicações feitas para a comissão atualmente selecionada
     indicacoes_desta_comissao = [
         ind for ind in indicacoes_estado if ind["comissao_id"] == com_atual["id"]
     ]
@@ -243,7 +253,6 @@ with aba2:
             resumo_pedidos.append(f"**{ind['bancada']}**: {d['nome']} ({ind['tipo']})")
         st.info("📋 **Resumo de pedidos para esta comissão:** " + " | ".join(resumo_pedidos))
 
-    # Identifica deputados já alocados nesta comissão para evitar duplicidade
     ids_usados_nesta_comissao = set()
     for s in com_atual["slots_efetivos"] + com_atual["slots_suplentes"]:
         if s.get("deputado_id"):
@@ -310,7 +319,6 @@ with aba2:
         bancada_vaga = slot_ef.get("bancada", "")
         elegiveis = listar_deputados_da_bancada(bancada_vaga) if bancada_vaga else []
 
-        # Seletor de Efetivo
         with c2:
             st.caption("Membro Efetivo")
             if not bancada_vaga:
@@ -339,7 +347,6 @@ with aba2:
                     salvar_estado(st.session_state.dados)
                     st.rerun()
 
-        # Seletor de Suplente
         with c3:
             st.caption("Membro Suplente")
             if not bancada_vaga:
@@ -368,11 +375,9 @@ with aba2:
                     salvar_estado(st.session_state.dados)
                     st.rerun()
 
-        # 4ª COLUNA: SUGESTÃO DA LIDERANÇA
         with c4:
             st.caption("📌 Sugestão da Liderança")
             if not bancada_vaga:
-                # Se a vaga de acordo ainda não tem partido, mostra bancadas que pediram vaga nesta comissão
                 bancadas_pediram = sorted(set(ind["bancada"] for ind in indicacoes_desta_comissao))
                 if bancadas_pediram:
                     st.caption(f"Pedidos na comissão: {', '.join(bancadas_pediram)}")
@@ -396,7 +401,7 @@ with aba2:
                         st.markdown(f"{icone} **{sug['tipo']}:** {dep_sug['nome']}{obs_sug}")
 
 # ---------------------------------------------------------
-# ABA 4: CONTROLE GERAL E ALERTAS
+# ABA 4: CONTROLE GERAL E ALERTAS (COM AS SIGLAS)
 # ---------------------------------------------------------
 with aba3:
     col_esq, col_dir = st.columns([1, 1.4])
@@ -409,7 +414,7 @@ with aba3:
             faltam_sup = sum(1 for s in c["slots_suplentes"] if not s.get("deputado_id"))
             sem_partido = sum(1 for s in c["slots_efetivos"] if not s.get("bancada"))
             alertas.append({
-                "Comissão": f"{c['id']} - {c['nome'][:32]}...",
+                "Comissão": f"{c['sigla']} - {c['nome'][:30]}...",
                 "Sem Partido": sem_partido,
                 "Faltam Efetivos": faltam_ef,
                 "Faltam Suplentes": faltam_sup,
@@ -421,14 +426,18 @@ with aba3:
         st.subheader("👤 Ocupação por Parlamentar (94 Deputados)")
         filtro_bancada = st.selectbox("Filtrar por Bancada / Federação:", ["Todas"] + list(calcular_tamanho_bancadas().keys()))
 
+        # Mapeia ID da comissão para a respectiva sigla
+        mapa_id_para_sigla = {c["id"]: c["sigla"] for c in comissoes_estado}
+
         mapa_ocupacao = {d["id"]: {"efetivo": [], "suplente": []} for d in DEPUTADOS}
         for c in comissoes_estado:
+            sigla_com = c["sigla"]
             for s in c["slots_efetivos"]:
                 if s.get("deputado_id"):
-                    mapa_ocupacao[s["deputado_id"]]["efetivo"].append(c["id"])
+                    mapa_ocupacao[s["deputado_id"]]["efetivo"].append(sigla_com)
             for s in c["slots_suplentes"]:
                 if s.get("deputado_id"):
-                    mapa_ocupacao[s["deputado_id"]]["suplente"].append(c["id"])
+                    mapa_ocupacao[s["deputado_id"]]["suplente"].append(sigla_com)
 
         relatorio_deps = []
         for d in DEPUTADOS:
